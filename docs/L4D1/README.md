@@ -11,6 +11,7 @@ This folder is the working documentation for running **Left 4 Dead 1** (appid
 | [BUILDING.md](BUILDING.md) | Where the build happens and why the phone cannot do it: the NDK is an x86_64 host toolchain, so arm64 builds come from GitHub Actions as artifacts. |
 | [DEVIATIONS.md](DEVIATIONS.md) | Where this port knowingly differs from L4D1, how confident we are, and the rule that engine plumbing gets modernised while gameplay numbers do not. |
 | [INTERFACES.md](INTERFACES.md) | What L4D1's client and server actually ask the engine for, diffed against this SDK: what matches, what mismatches, and what this tree has never had. |
+| [COVERAGE.md](COVERAGE.md) | How much of what the retail modules declare - data tables, entity classnames, convars - this tree already has, and the missing lists read as a work plan. |
 | [MINING.md](MINING.md) | `l4d1ctl mine`: reading interface versions, netprops, convars and entity names out of the retail DLLs - and the line between interoperability information and copying expression. |
 | [CARRIER-HANDOFF.md](CARRIER-HANDOFF.md) | A starting prompt for the session that maintains the Android app (`srceng-android` fork): what the carrier is, the JNI mismatch to fix, module naming, and how to get logs off a phone with no adb. |
 | [THIRDPARTY.md](THIRDPARTY.md) | Vendored code, its licences, the patch this fork carries to `sse2neon.h`, and the rule for adding the next one. |

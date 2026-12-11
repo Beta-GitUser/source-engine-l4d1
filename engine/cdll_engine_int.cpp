@@ -1730,10 +1730,33 @@ bool ClientDLL_Load()
 		g_ClientFactory = Sys_GetFactory( g_ClientDLLModule );
 		if ( g_ClientFactory )
 		{
-			g_ClientDLL = (IBaseClientDLL *)g_ClientFactory( CLIENT_DLL_INTERFACE_VERSION, NULL );
-			// this is to ensure the old format of the string table is used for clients version 13 and older.
-			// when the client version gets revved, there will need to be an else that sets this bool to true
+			// Ask for the newest client interface this engine knows, then walk down
+			// to the oldest one it can still drive. Asking for exactly one version
+			// meant a module built against older headers could not load at all, even
+			// though it speaks the prefix of the vtable; the server side has always
+			// walked down like this (engine/sys_dll.cpp, LoadThisDll), and L4D1's own
+			// client module answers "VClient016".
+			g_ClientDLL = NULL;
 			g_bClientGameDLLGreaterThanV13 = false;
+			for ( int iInterface = CLIENT_DLL_INTERFACE_VERSION_NUMBER;
+				  iInterface >= CLIENT_DLL_INTERFACE_VERSION_OLDEST && !g_ClientDLL;
+				  --iInterface )
+			{
+				char szInterface[32];
+				V_sprintf_safe( szInterface, "VClient%03d", iInterface );
+				g_ClientDLL = (IBaseClientDLL *)g_ClientFactory( szInterface, NULL );
+				if ( !g_ClientDLL )
+					continue;
+
+				if ( iInterface != CLIENT_DLL_INTERFACE_VERSION_NUMBER )
+				{
+					Warning( "client.dll answers %s, not %s; loading it anyway\n",
+							 szInterface, CLIENT_DLL_INTERFACE_VERSION );
+				}
+				// The string table format changed with v14: older clients keep the old
+				// one, and the engine needs to know which it is talking to.
+				g_bClientGameDLLGreaterThanV13 = ( iInterface > CLIENT_DLL_INTERFACE_VERSION_OLDEST );
+			}
 			if ( !g_ClientDLL )
 			{
 				Sys_Error( "Could not get client.dll interface from library client" );

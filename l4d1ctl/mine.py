@@ -65,6 +65,7 @@ class PortableExecutable:
     machine: int
     bits: int
     timestamp: int
+    linker: Tuple[int, int]  # major, minor - which Visual Studio built this
     sections: List[Section]
     export_directory: Tuple[int, int]  # (rva, size), zero when absent
     data: bytes
@@ -72,6 +73,18 @@ class PortableExecutable:
     @property
     def machine_name(self) -> str:
         return _MACHINES.get(self.machine, f"0x{self.machine:04x}")
+
+    @property
+    def toolchain(self) -> str:
+        """Which toolchain wrote this, from the linker version.
+
+        The PE timestamp only says when a file was written, and any repack resets
+        it. The linker version cannot be faked without editing the header, and it
+        brackets the *era* of the code: an 8.0 linker means Visual Studio 2005,
+        which is what L4D1 shipped with; a 14.x linker means 2015 or later, so
+        somebody rebuilt the module from source.
+        """
+        return TOOLCHAINS.get(self.linker, f"linker {self.linker[0]}.{self.linker[1]}")
 
     @classmethod
     def read(cls, path: Path) -> "PortableExecutable":
@@ -92,6 +105,7 @@ class PortableExecutable:
         if magic not in (_PE32_MAGIC, _PE32_PLUS_MAGIC):
             raise NotAPortableExecutable(f"{path}: unknown optional header magic 0x{magic:04x}")
         bits = 32 if magic == _PE32_MAGIC else 64
+        linker = struct.unpack_from("<BB", data, optional + 2)
 
         # Data directories start after the fixed part of the optional header.
         directories = optional + (96 if bits == 32 else 112)
@@ -119,7 +133,7 @@ class PortableExecutable:
             raise NotAPortableExecutable(f"{path}: no sections")
 
         return cls(path=Path(path), machine=machine, bits=bits, timestamp=timestamp,
-                   sections=sections,
+                   linker=(linker[0], linker[1]), sections=sections,
                    export_directory=(export_rva, export_size), data=data)
 
     # -- address translation ------------------------------------------------
@@ -382,6 +396,23 @@ _DATATABLE_RE = re.compile(r"^DT_[A-Za-z][A-Za-z0-9_]*$")
 _ASSET_RE = re.compile(r"^[\w./\\-]{1,200}\.(vmt|vtf|mdl|vvd|vtx|phy|wav|mp3|pcf|vcd|"
                        r"txt|res|cfg|vdf|bsp|nav|ain|lod|ani|vfe|gma|vpk)$",
                        re.IGNORECASE)
+# Linker major.minor -> toolchain. Source game modules are frozen at particular
+# compiler generations, so this doubles as a provenance check.
+TOOLCHAINS: Dict[Tuple[int, int], str] = {
+    (6, 0): "Visual Studio 6.0",
+    (7, 0): "Visual Studio .NET (2002)",
+    (7, 10): "Visual Studio .NET 2003",
+    (8, 0): "Visual Studio 2005",
+    (9, 0): "Visual Studio 2008",
+    (10, 0): "Visual Studio 2010",
+    (11, 0): "Visual Studio 2012",
+    (12, 0): "Visual Studio 2013",
+    (14, 0): "Visual Studio 2015",
+    (14, 10): "Visual Studio 2017",
+    (14, 20): "Visual Studio 2019",
+    (14, 30): "Visual Studio 2022",
+}
+
 _LOWER_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{2,63}$")
 
@@ -416,6 +447,7 @@ class Inventory:
     machine: str
     bits: int
     size: int
+    toolchain: str = ""
     exports: List[str] = field(default_factory=list)
     interfaces: List[str] = field(default_factory=list)
     netprops: List[str] = field(default_factory=list)
@@ -445,6 +477,7 @@ class Inventory:
             "machine": self.machine,
             "bits": self.bits,
             "size": self.size,
+            "toolchain": self.toolchain,
             "counts": {name: len(items) for name, items in self.buckets().items()},
             "warnings": list(self.warnings),
         }
@@ -482,7 +515,7 @@ def _looks_like_convar(text: str) -> bool:
 def classify(pe: PortableExecutable, minimum: int = 4) -> Inventory:
     """Bucket the binary's strings into a readable inventory."""
     inventory = Inventory(path=str(pe.path), machine=pe.machine_name, bits=pe.bits,
-                          size=len(pe.data))
+                          size=len(pe.data), toolchain=pe.toolchain)
     inventory.exports = sorted(set(pe.exports()))
     exported = set(inventory.exports)
 
@@ -567,11 +600,11 @@ _DESCRIPTIONS = {
 
 
 def report(inventory: Inventory, top: Optional[int] = 40) -> str:
-    lines = [
-        f"{Path(inventory.path).name}  {inventory.machine}  {inventory.bits}-bit  "
-        f"{inventory.size / 1024 / 1024:.1f} MB",
-        "",
-    ]
+    header = (f"{Path(inventory.path).name}  {inventory.machine}  {inventory.bits}-bit  "
+              f"{inventory.size / 1024 / 1024:.1f} MB")
+    if inventory.toolchain:
+        header += f"  {inventory.toolchain}"
+    lines = [header, ""]
     for warning in inventory.warnings:
         lines.append(f"  ! {warning}")
     if inventory.warnings:

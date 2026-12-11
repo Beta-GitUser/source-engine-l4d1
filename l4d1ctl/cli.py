@@ -13,6 +13,7 @@ reference).
     l4d1ctl identity --avatar
     l4d1ctl mod list | enable <id> | disable <id> | order <id> <n> | add <path> | sync
     l4d1ctl mine client.dll       # what does the retail module declare?
+    l4d1ctl contract --dll client.dll   # how much of that does this tree have?
     l4d1ctl check                 # will the launch work?
     l4d1ctl launch --map c1m1_hotel
     l4d1ctl launch --run --map c1m1_hotel   # run, capture, triage
@@ -30,8 +31,8 @@ import time
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-from . import (depot, doctor, fonts, gameinfo, gamemod, launch, menu, mine, mods,
-               preflight, contentaudit, sceneimage, selftest, steamid, steamlib,
+from . import (contract, depot, doctor, fonts, gameinfo, gamemod, launch, menu, mine,
+               mods, preflight, contentaudit, sceneimage, selftest, steamid, steamlib,
                surfaceprops, vpk)
 from .paths import PortPaths, resolve_gamedir
 
@@ -814,6 +815,47 @@ def cmd_mine(args: argparse.Namespace) -> int:
     return mine.main(argv)
 
 
+def cmd_contract(args: argparse.Namespace) -> int:
+    """Compare what the retail modules ask for with what this tree declares."""
+    modules = {}
+    provenance = []
+    missing = []
+    for path in args.dll:
+        p = Path(path)
+        if not p.is_file():
+            print(f"contract: {path}: no such file", file=sys.stderr)
+            missing.append(path)
+            continue
+        try:
+            inventory = mine.mine(p)
+        except mine.NotAPortableExecutable as exc:
+            print(f"contract: {exc}", file=sys.stderr)
+            missing.append(path)
+            continue
+        modules[p.name] = inventory.to_dict()
+        provenance.append(
+            f"  {p.name:<32} {inventory.machine} {inventory.bits}-bit  "
+            f"{inventory.size / 1024 / 1024:.1f} MB  {inventory.toolchain}"
+        )
+
+    if not modules:
+        return 1
+
+    index = contract.index_tree(Path(args.root))
+    report = contract.analyse(modules, index)
+
+    if args.json:
+        print(contract.to_json(report))
+    else:
+        print(f"tree: {args.root} ({index.files} source file(s) read)")
+        print("modules:")
+        print("\n".join(provenance))
+        print()
+        print(contract.format_report(report, top=args.top))
+
+    return 1 if missing else 0
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Answer "will this launch work?" without starting anything."""
     paths = _paths(args)
@@ -1152,6 +1194,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="shortest string to consider (default 4)")
     p.add_argument("--compare", help="show which names the other module adds")
     p.set_defaults(func=cmd_mine)
+
+    p = sub.add_parser("contract", help="how much of what the retail modules ask for "
+                                        "does this tree declare?")
+    p.add_argument("--dll", action="append", required=True,
+                   help="retail module (repeatable, e.g. --dll server.dll --dll client.dll)")
+    p.add_argument("--root", default=".", help="source tree to index (default: .)")
+    p.add_argument("--top", type=int, default=12, help="names to show per list (0 = all)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(func=cmd_contract)
 
     p = sub.add_parser("check", help="will the launch work? (no launching, no Steam)")
     p.add_argument("--engine", default=launch.DEFAULT_ENGINE)

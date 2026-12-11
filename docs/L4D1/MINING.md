@@ -30,6 +30,25 @@ toolchain has always worked (SourceMod's gamedata files are exactly this idea).
 Reconstructing Valve's code from a decompiler is the excluded use — and, for the
 reasons in the next section, also the slower way to get a working port.
 
+## Which build are these files, really?
+
+A PE timestamp is worthless as provenance: any repack rewrites it. The linker
+version is not, because it is part of the code generation, and `mine` now prints
+it in the header line:
+
+```
+server.dll  i386  32-bit  6.5 MB  Visual Studio 2005
+client.dll  i386  32-bit  5.8 MB  Visual Studio 2005
+```
+
+Linker 8.0 is Visual Studio 2005, the toolchain L4D1 shipped with, so these are
+the retail modules with recently written timestamps rather than a fresh build
+from someone's source tree. A source rebuild would show 14.x; the table that
+maps linker versions to toolchains is `TOOLCHAINS` in `l4d1ctl/mine.py`.
+
+For the *data* equivalent of this question — how many of the names inside these
+modules this tree already declares — see [COVERAGE.md](COVERAGE.md).
+
 ## Is *reading* a decompiler legal? (the honest version)
 
 This comes up every time someone asks why the port is not finished. The rule that
@@ -121,6 +140,7 @@ python3 -m l4d1ctl mine client.dll                  # readable report
 python3 -m l4d1ctl mine client.dll --json           # machine readable
 python3 -m l4d1ctl mine client.dll --bucket netprops --top 0
 python3 -m l4d1ctl mine client.dll --compare server.dll
+python3 -m l4d1ctl contract --dll client.dll --dll server.dll   # vs this tree
 ```
 
 Exit codes: `0` read at least one file, `1` a file was missing or not a PE,

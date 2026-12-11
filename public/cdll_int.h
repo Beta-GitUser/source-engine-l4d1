@@ -794,6 +794,15 @@ public:
 };
 
 #define CLIENT_DLL_INTERFACE_VERSION		"VClient017"
+// The number above, as an integer. The engine walks *down* from this when loading
+// a client module (engine/cdll_engine_int.cpp, Host_InitClientDLL), because a
+// module built against older headers still speaks the prefix of the vtable.
+// tests/test_client_interface_scan.py fails if the two ever disagree.
+#define CLIENT_DLL_INTERFACE_VERSION_NUMBER	17
+// The oldest client interface the engine will fall back to. Version 13 is the
+// last one with the pre-v14 string table layout; going below it would load a
+// module whose IServerGameClients-era assumptions this engine cannot honour.
+#define CLIENT_DLL_INTERFACE_VERSION_OLDEST	13
 
 //-----------------------------------------------------------------------------
 // Purpose: Interface exposed from the client .dll back to the engine for specifying shared .dll IAppSystems (e.g., ISoundEmitterSystem)

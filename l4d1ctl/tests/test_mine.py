@@ -49,7 +49,7 @@ def _align(value, boundary=0x200):
 
 
 def build_pe(payload_strings, *, bits=32, export_names=("CreateInterface",),
-             machine=0x014C):
+             machine=0x014C, linker=(14, 0)):
     """Assemble a minimal but valid PE image with one section.
 
     ``payload_strings`` are the fake binary's strings; ``export_names`` also go
@@ -117,6 +117,7 @@ def build_pe(payload_strings, *, bits=32, export_names=("CreateInterface",),
     optional_size = 224 if bits == 32 else 240
     optional = bytearray(optional_size)
     struct.pack_into("<H", optional, 0, 0x10B if bits == 32 else 0x20B)
+    struct.pack_into("<BB", optional, 2, linker[0], linker[1])
     directories = 96 if bits == 32 else 112
     struct.pack_into("<II", optional, directories, section_rva + export_offset, export_size)
 
@@ -141,6 +142,24 @@ class PortableExecutableTests(unittest.TestCase):
         path = self.tmp / name
         path.write_bytes(blob)
         return path
+
+    def test_reads_the_linker_version(self):
+        path = self.write(build_pe(STRINGS, linker=(8, 0)))
+        pe = mine.PortableExecutable.read(path)
+        self.assertEqual(pe.linker, (8, 0))
+        self.assertEqual(pe.toolchain, "Visual Studio 2005")
+
+    def test_unknown_linker_is_reported_verbatim(self):
+        path = self.write(build_pe(STRINGS, linker=(13, 7)))
+        pe = mine.PortableExecutable.read(path)
+        self.assertEqual(pe.toolchain, "linker 13.7")
+
+    def test_toolchain_reaches_the_inventory_and_its_json(self):
+        path = self.write(build_pe(STRINGS, linker=(9, 0)))
+        inventory = mine.mine_path(path)
+        self.assertEqual(inventory.toolchain, "Visual Studio 2008")
+        self.assertIn("Visual Studio 2008", mine.report(inventory, top=0))
+        self.assertEqual(inventory.to_dict()["toolchain"], "Visual Studio 2008")
 
     def test_reads_headers(self):
         path = self.write(build_pe(STRINGS, bits=32))

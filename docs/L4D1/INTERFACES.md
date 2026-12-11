@@ -135,3 +135,51 @@ SDK for the filesystem and materials (`VFileSystem018` vs `022`,
 cvars and sound (`VEngineCvar007` vs `004`, `VSoundEmitter003` vs `002`). It is a
 separate branch off the same trunk, not a checkpoint on a timeline - which is
 also why "just use a newer SDK" is not a solution to an interface mismatch.
+
+## Turning the mismatch list into work: `l4d1ctl contract`
+
+The tables above come from a fixed list of SDK versions. `l4d1ctl contract` asks
+the same question of the tree as it is *now*, and splits the answer by direction,
+because the two directions cost very different amounts:
+
+```sh
+python3 -m l4d1ctl contract --dll server.dll --dll client.dll --root .
+python3 -m l4d1ctl contract --dll server.dll --dll client.dll --json   # for tooling
+```
+
+| Bucket | Meaning | Cost |
+| --- | --- | --- |
+| `exact` | the tree declares that name and number | nothing |
+| older than ours (`alias`) | module wants v18, we ship v22 - Valve appends methods, so our vtable starts with theirs | export the old name next to the new one |
+| newer than ours (`gap`) | module wants v7, we ship v4 - it will call methods that do not exist | implement the missing methods |
+| `absent` | family unknown here | new code, but a bounded one |
+| `game` | the module *provides* it and the engine asks for it | the engine's lookup already walks down (see below) |
+| `runtime` | `Steam*` / `STEAM*`: `libsteam_api` answers, not this tree | nothing |
+| `noise` | `J051`, `Y0c021`, `ACT_PRIMARYATTACK_XM1014` - strings that end in three digits but are not interfaces | nothing |
+
+As of the last run that gives **53 exact, 7 alias, 5 gap, 6 absent** of 72
+engine-facing names:
+
+- gap (new methods): `MatSystemHardwareConfig013`, `StaticPropMgrClient005`,
+  `VEngineCvar007`, `VSoundEmitter003`, `VStudioRender026`
+- alias (export a second name): `MatSystemSurface006`, `QueuedLoaderVersion001`,
+  `VEngineRenderView013`, `VFileSystem018`, `VMaterialSystem080`,
+  `VModelInfoClient004`, `VModelInfoServer002`
+
+Note that `ICvar` here already declares the global-change-callback methods that
+v7 added; before trusting "alias", compare the vtable order method for method,
+because the engine keeps calling into every one of them.
+
+## The client module is now asked for by scanning down
+
+`Host_InitClientDLL` (`engine/cdll_engine_int.cpp`) used to request exactly
+`VClient017` and `Sys_Error` otherwise, while the server side had always walked
+down from `ServerGameDLL010` to `004`. L4D1's client module answers `VClient016`,
+so the client lookup now walks `VClient017` → `VClient013` the same way, takes
+the first version that answers, and warns when it had to fall back. Anything at
+or below 13 keeps the pre-string-table-v14 layout, which is what
+`g_bClientGameDLLGreaterThanV13` records.
+
+This does not make the retail module loadable on its own - the other 20 interface
+deltas are still missing - but it does mean an era-appropriate client build is no
+longer rejected over one version number.
