@@ -5,6 +5,7 @@
 //=====================================================================================//
 
 #include "quakedef.h"
+#include "appframework/ilaunchermgr.h"
 #include "gl_model_private.h"
 #include "console.h"
 #include "cdll_engine_int.h"
@@ -146,26 +147,42 @@ void V_RenderVGuiOnly_NoSwap()
 		// lays every panel out against that answer (MatSystemSurface::StartDrawing).
 		// The startup loading image, the one thing on this port that has ever shown
 		// up, sets the viewport explicitly before drawing, which is why it survives
-		// whatever the state is here. Force the viewport the size of the real
-		// backbuffer before the UI is painted, and say once what it used to be, so
-		// a stale or empty viewport shows up in the log instead of on the screen.
+		// whatever the state is here.
+		//
+		// Three numbers matter and they are not the same number:
+		//   backbuffer - what the engine thinks it is rendering at
+		//   window     - what the surface actually is (SDL_GetWindowSize, the only
+		//                one that comes from the platform rather than from us)
+		//   viewport   - what vgui will lay the UI out against right now
+		// If they disagree the UI is drawn for one screen and clipped by another.
 		int nBackWidth = 0, nBackHeight = 0;
 		materials->GetBackBufferDimensions( nBackWidth, nBackHeight );
+
+		uint nWinWidth = 0, nWinHeight = 0;
+		if ( g_pLauncherMgr )
+			g_pLauncherMgr->DisplayedSize( nWinWidth, nWinHeight );
 
 		int vx = 0, vy = 0, vw = 0, vh = 0;
 		pRenderContext->GetViewport( vx, vy, vw, vh );
 
-		static bool bReportedViewport = false;
-		if ( !bReportedViewport )
+		// The window is the truth when it knows anything; the backbuffer is our own
+		// idea of the truth and is only used if the platform has nothing to say.
+		int nUseWidth  = ( nWinWidth  > 0 ) ? (int)nWinWidth  : nBackWidth;
+		int nUseHeight = ( nWinHeight > 0 ) ? (int)nWinHeight : nBackHeight;
+
+		// Report the first few frames, not just one: the surface can settle after
+		// the first paint on Android.
+		static int nSizeReports = 0;
+		if ( nSizeReports < 5 )
 		{
-			bReportedViewport = true;
-			Msg( "vgui viewport: was %d,%d %dx%d, backbuffer is %dx%d%s\n",
-				vx, vy, vw, vh, nBackWidth, nBackHeight,
-				( vx == 0 && vy == 0 && vw == nBackWidth && vh == nBackHeight ) ? " (already right)" : " (forcing)" );
+			++nSizeReports;
+			Msg( "vgui size: viewport %d,%d %dx%d, backbuffer %dx%d, window %ux%u%s\n",
+				vx, vy, vw, vh, nBackWidth, nBackHeight, nWinWidth, nWinHeight,
+				( vx == 0 && vy == 0 && vw == nUseWidth && vh == nUseHeight ) ? " (already right)" : " (forcing)" );
 		}
 
-		if ( nBackWidth > 0 && nBackHeight > 0 )
-			pRenderContext->Viewport( 0, 0, nBackWidth, nBackHeight );
+		if ( nUseWidth > 0 && nUseHeight > 0 && ( vx != 0 || vy != 0 || vw != nUseWidth || vh != nUseHeight ) )
+			pRenderContext->Viewport( 0, 0, nUseWidth, nUseHeight );
 
 		pRenderContext->ClearBuffers( true, true );
 
