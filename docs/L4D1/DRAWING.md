@@ -104,3 +104,41 @@ that dialog is painted by the same traversal).
 `textured` staying at 0 while fills are non-zero is normal for a GameUI menu: the
 background movie is a `.bik` this port does not decode (see [VIDEO.md](VIDEO.md)),
 and the buttons are drawn with fills and text.
+
+## When the shaders themselves are from another era
+
+The audit can come back healthy — thousands of fills emitted, text emitted, a
+valid `VGUI_White`, a real viewport — and the screen still be blank, because the
+failure is one step further down:
+
+```
+Shader 'shaders/vsh/unlitgeneric_vs20.vcs' - Couldn't load combo 0 of shader (dyn=4)
+```
+
+`UnlitGeneric` is the shader every filled rect and every glyph quad uses. A
+`.vcs` carries the static combos that were compiled into it, keyed by ids derived
+from that shader's combo definitions (`CShaderManager`, `FindCombo` →
+`FindShaderStaticCombo` in `materialsystem/shaderapidx9/vertexshaderdx8.cpp`).
+L4D1's shaders were compiled in 2008 against the L4D1 branch's `stdshader_dx9`;
+this tree links a 2013+ `stdshader_dx9` with different combo definitions. The id
+this build asks for therefore does not exist in the file, `FindCombo` returns -1,
+the shader is marked `SHADER_FAILED_LOAD`, and the draw is dropped. Note that it
+is not one bad combo: *every* combo of that shader fails the same way, which is
+why the log shows several indices and why the failure is total rather than
+localised.
+
+The engine now falls back to the nearest static combo id the file does contain
+and says so once:
+
+```
+shader: combo fallback is on. The mounted .vcs files do not contain the static
+combos this build asks for (first: 'shaders/vsh/unlitgeneric_vs20.vcs' wanted
+123456789, using 987654321). Shaders will draw with a neighbouring variant,
+which may look wrong. -strict_shader_combos disables this.
+```
+
+That is a diagnostic wedge, not a fix: a neighbouring variant means the wrong
+`$vertexcolor`/`$translucent`/`$model` flags, so expect wrong-looking (but
+present) UI. `-strict_shader_combos` restores the old behaviour for A/B runs.
+The actual fix is to mount a `shaders/` set produced by this engine's own
+`stdshader_dx9`, which is a content problem — see [CONTENT.md](CONTENT.md).
