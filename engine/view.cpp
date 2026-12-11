@@ -141,7 +141,32 @@ void V_RenderVGuiOnly_NoSwap()
 	else
 	{
 		CMatRenderContextPtr pRenderContext( materials );
-		   
+
+		// vgui does not set the viewport itself - it asks for the current one and
+		// lays every panel out against that answer (MatSystemSurface::StartDrawing).
+		// The startup loading image, the one thing on this port that has ever shown
+		// up, sets the viewport explicitly before drawing, which is why it survives
+		// whatever the state is here. Force the viewport the size of the real
+		// backbuffer before the UI is painted, and say once what it used to be, so
+		// a stale or empty viewport shows up in the log instead of on the screen.
+		int nBackWidth = 0, nBackHeight = 0;
+		materials->GetBackBufferDimensions( nBackWidth, nBackHeight );
+
+		int vx = 0, vy = 0, vw = 0, vh = 0;
+		pRenderContext->GetViewport( vx, vy, vw, vh );
+
+		static bool bReportedViewport = false;
+		if ( !bReportedViewport )
+		{
+			bReportedViewport = true;
+			Msg( "vgui viewport: was %d,%d %dx%d, backbuffer is %dx%d%s\n",
+				vx, vy, vw, vh, nBackWidth, nBackHeight,
+				( vx == 0 && vy == 0 && vw == nBackWidth && vh == nBackHeight ) ? " (already right)" : " (forcing)" );
+		}
+
+		if ( nBackWidth > 0 && nBackHeight > 0 )
+			pRenderContext->Viewport( 0, 0, nBackWidth, nBackHeight );
+
 		pRenderContext->ClearBuffers( true, true );
 
 
