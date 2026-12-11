@@ -43,6 +43,35 @@ This repository already contains 319 client and 343 server source files of
 compiling, licensed game code with the same class hierarchy. The productive
 question is what L4D1 *adds*, and that is exactly what `mine` answers.
 
+### The repos that look like a shortcut
+
+`milo-src/l4d_src` — "Left 4 Dead (2008) Reverse-Engineered Source Code" — was checked
+and is a **layout scaffold**, not code. One command says all of it:
+
+```sh
+gh api repos/milo-src/l4d_src/git/trees/main?recursive=1 \
+    --jq '.tree[]|select(.type=="blob")|"\(.size)\t\(.path)"'
+```
+
+```
+742 files under src/      11 493 bytes in total      722 of them under 200 bytes
+src/game/server/l4d/l4d_director_hooks.cpp                141 bytes
+src/game/shared/gamemodes/gamemode_versus.cpp               0 bytes
+src/game/server/survivor_manager.cpp                        0 bytes
+```
+
+Its own `docs/BUILDING.md` agrees: *"This scaffold is not a full game implementation
+… `l4d_game_stub` is a placeholder static library."* The directory names look like the
+worklist (`survivor_manager`, `gamemode_versus`, `l4d_director_hooks`) and every one of
+them is empty. `research/decompiled_fragments/` holds unrelated generic decompiler
+output (process management, tree, memory), not L4D1. There is nothing to import.
+
+L4D1's game code has never been public in any usable form; the 2020 leak is the engine
+later than this one plus other titles, and this tree is that engine. So the retail
+`client.dll`/`server.dll` the player already owns remain the only authority on what
+L4D1 *is* — which is the case this whole page is about, and the reason `mine` exists
+instead of a from-source port.
+
 ## Running it
 
 ```sh
