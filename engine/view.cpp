@@ -6,6 +6,7 @@
 
 #include "quakedef.h"
 #include "appframework/ilaunchermgr.h"
+#include "materialsystem/imaterial.h"
 #include "gl_model_private.h"
 #include "console.h"
 #include "cdll_engine_int.h"
@@ -127,6 +128,108 @@ void V_Shutdown( void )
 // Purpose: 
 // Input  :  - 
 //-----------------------------------------------------------------------------
+// Purpose: Paint something we know how to paint on top of a UI that never
+//          appears, so the frame can be judged by eye instead of by argument.
+//
+// What it means:
+//   dark blue, no lines  - the frame reaches the display and material drawing
+//                          does not, during a menu frame
+//   nothing at all       - the frame never reaches the display, and everything
+//                          on the vgui side is beside the point
+//   blue and lines       - both work, and the fault is inside vgui's own draw
+//
+// The grid also divides the screen into quarters, so a tap can be reported as
+// "third column, second row" instead of a guess.
+//-----------------------------------------------------------------------------
+static void DrawUIDebugOverlay( int nWidth, int nHeight )
+{
+	if ( nWidth <= 0 || nHeight <= 0 )
+		return;
+
+	static int nOverlayFrames = 0;
+	++nOverlayFrames;
+
+	// 1. A colour that is unmistakably not the black we have been getting. This
+	//    is a plain buffer clear: no shader, no matrix, no vertex buffer, no
+	//    texture. If a clear cannot be seen, nothing after the paint can be.
+	// Alternating colours, not one colour: a still picture cannot tell us whether
+	// the frame is still being presented or whether we are looking at a stale
+	// buffer nobody ever swapped. A colour that changes is a frame that arrives.
+	const bool bPhase = ( ( nOverlayFrames / 30 ) & 1 ) != 0;
+	if ( bPhase )
+		materials->GetRenderContext()->ClearColor4ub( 24, 24, 96, 255 );		// dark blue
+	else
+		materials->GetRenderContext()->ClearColor4ub( 72, 24, 24, 255 );		// dark red
+	materials->GetRenderContext()->ClearBuffers( true, false, false );
+
+	// 2. Lines through the same path the startup loading image uses: a known
+	//    material, drawn in screen space. This is the path that works at boot.
+	// Several candidates: the point is to draw with *something* that is known to
+	// work, and vgui/white may simply not be in this build of the content.
+	const char *szCandidates[] =
+	{
+		"vgui/white",
+		"vgui/white_additive",
+		"__loading",			// the material the startup image uses
+		"debug/debugempty",
+	};
+
+	IMaterial *pMaterial = NULL;
+	for ( int i = 0; i < (int)( sizeof( szCandidates ) / sizeof( szCandidates[0] ) ); ++i )
+	{
+		IMaterial *pTry = materials->FindMaterial( szCandidates[i], "Other textures", false );
+		if ( pTry && !pTry->IsErrorMaterial() && pTry->GetMappingWidth() > 0 && pTry->GetMappingHeight() > 0 )
+		{
+			pMaterial = pTry;
+			if ( nOverlayFrames == 1 )
+				Msg( "ui debug: drawing lines with '%s'\n", szCandidates[i] );
+			break;
+		}
+	}
+
+	if ( !pMaterial )
+	{
+		if ( nOverlayFrames == 1 )
+			Msg( "ui debug: no usable material for the lines, the overlay is the clear colour only\n" );
+		return;
+	}
+
+	const int nTexWidth = pMaterial->GetMappingWidth();
+	const int nTexHeight = pMaterial->GetMappingHeight();
+	if ( nTexWidth <= 0 || nTexHeight <= 0 )
+		return;
+
+	if ( nOverlayFrames == 1 )
+		Msg( "ui debug: overlay drawing, %dx%d, lines from vgui/white %dx%d\n", nWidth, nHeight, nTexWidth, nTexHeight );
+
+	const int t = 6;								// line thickness
+	const int nSrcX1 = nTexWidth - 1;
+	const int nSrcY1 = nTexHeight - 1;
+
+	struct { int x, y, w, h; } lines[] =
+	{
+		{ 0, 0, nWidth, t },						// top border
+		{ 0, nHeight - t, nWidth, t },				// bottom border
+		{ 0, 0, t, nHeight },						// left border
+		{ nWidth - t, 0, t, nHeight },				// right border
+		{ nWidth / 4, 0, t, nHeight },				// quarter columns
+		{ nWidth / 2, 0, t, nHeight },
+		{ ( nWidth * 3 ) / 4, 0, t, nHeight },
+		{ 0, nHeight / 4, nWidth, t },				// quarter rows
+		{ 0, nHeight / 2, nWidth, t },
+		{ 0, ( nHeight * 3 ) / 4, nWidth, t },
+	};
+
+	for ( int i = 0; i < (int)( sizeof( lines ) / sizeof( lines[0] ) ); ++i )
+	{
+		materials->DrawScreenSpaceRectangle( pMaterial,
+			lines[i].x, lines[i].y, lines[i].w, lines[i].h,
+			0.0f, 0.0f, (float)nSrcX1, (float)nSrcY1,
+			nTexWidth, nTexHeight );
+	}
+}
+
+//-----------------------------------------------------------------------------
 void V_RenderVGuiOnly_NoSwap()
 {
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
@@ -188,6 +291,8 @@ void V_RenderVGuiOnly_NoSwap()
 
 
 		EngineVGui()->Paint( (PaintMode_t)(PAINT_UIPANELS | PAINT_CURSOR ));
+
+		DrawUIDebugOverlay( nUseWidth, nUseHeight );
 	}
 }
 
