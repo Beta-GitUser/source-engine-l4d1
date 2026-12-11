@@ -141,26 +141,7 @@ void V_RenderVGuiOnly_NoSwap()
 	else
 	{
 		CMatRenderContextPtr pRenderContext( materials );
-
-		// -clear_probe: paint the UI-only frame magenta before vgui touches it.
-		//
-		// It answers one question and only one: does a frame reach the screen?
-		// Magenta on screen means clear, present and swap all work, so a blank
-		// menu is vgui's draw path (see CMatSystemSurface::DrawAuditOnce).
-		// Still black means the problem is *below* vgui - the material system,
-		// the ToGLES translation or the swap - and no panel or font work helps.
-		static int s_nClearProbe = -1;
-		if ( s_nClearProbe < 0 )
-		{
-			s_nClearProbe = CommandLine()->FindParm( "-clear_probe" ) ? 1 : 0;
-			if ( s_nClearProbe )
-				Msg( "port: -clear_probe on: clearing the menu frame to magenta. "
-					 "Magenta on screen = present works, so the UI draw path is the suspect; "
-					 "black = the pipeline below vgui is broken\n" );
-		}
-		if ( s_nClearProbe )
-			pRenderContext->ClearColor4ub( 255, 0, 255, 255 );
-
+		   
 		pRenderContext->ClearBuffers( true, true );
 
 

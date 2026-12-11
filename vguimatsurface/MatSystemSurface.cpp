@@ -18,9 +18,6 @@ ILauncherMgr *g_pLauncherMgr = NULL;
 #endif
 
 
-#include <errno.h>
-#include <stdio.h>
-
 #include "tier1/strtools.h"
 #include "tier0/icommandline.h"
 #include "tier0/dbg.h"
@@ -82,90 +79,6 @@ ILauncherMgr *g_pLauncherMgr = NULL;
 
 using namespace vgui;
 
-//-----------------------------------------------------------------------------
-// Boot diagnostics: is vgui drawing anything at all?
-//
-// "The menu is invisible" has two causes that look identical on a black screen:
-// nothing is painted, or labels are painted with a font that has no glyphs. They
-// need opposite fixes, so count what the surface is actually asked to draw and
-// print it on demand - from the input path, because taps are known to arrive
-// while paint is exactly what is in question. Cost: five ints and a few strcpy.
-//-----------------------------------------------------------------------------
-static int s_nVGuiPaints;			// PaintTraverseEx at the top level: one painted frame
-static int s_nVGuiFillAttempts;		// DrawFilledRect calls, *before* the alpha test
-static int s_nVGuiTextNoFont;		// DrawPrintText calls dropped for want of a font
-static bool s_bVGuiAudited;			// the automatic audit has run once
-static int s_nVGuiFilledRects;		// DrawFilledRect that survived the alpha test
-static int s_nVGuiTexturedRects;	// DrawTexturedRect/SubRect that survived it
-static int s_nVGuiFontBinds;		// DrawSetTextFont
-static int s_nVGuiTextCalls;		// DrawPrintText
-static int s_nVGuiChars;			// characters across those calls
-
-static char s_szDrawnText[3][96];	// most recent strings, newest first
-static char s_szDrawnFont[3][48];	// and the font each was drawn in
-static int s_nDrawnSamples;
-
-static void RecordDrawnText( const wchar_t *text, int len, HFont font )
-{
-	char narrow[96];
-	int n = 0;
-	bool bPrintable = false;
-	for ( int i = 0; i < len && n < (int)sizeof( narrow ) - 1; ++i )
-	{
-		const wchar_t ch = text[i];
-		if ( ch > 32 )
-			bPrintable = true;
-		narrow[n++] = ( ch >= 32 && ch < 127 ) ? (char)ch : '?';
-	}
-	narrow[n] = 0;
-
-	// A run of spaces is not a label; reporting it would hide the real ones.
-	if ( !bPrintable )
-		return;
-
-	for ( int i = 2; i > 0; --i )
-	{
-		Q_strncpy( s_szDrawnText[i], s_szDrawnText[i-1], sizeof( s_szDrawnText[i] ) );
-		Q_strncpy( s_szDrawnFont[i], s_szDrawnFont[i-1], sizeof( s_szDrawnFont[i] ) );
-	}
-	Q_strncpy( s_szDrawnText[0], narrow, sizeof( s_szDrawnText[0] ) );
-
-	const char *pszFont = FontManager().GetFontName( font );
-	Q_strncpy( s_szDrawnFont[0], ( pszFont && pszFont[0] ) ? pszFont : "?", sizeof( s_szDrawnFont[0] ) );
-	++s_nDrawnSamples;
-}
-
-// Called from the touch path (vguimatsurface/Input.cpp) on every tap for the first
-// few taps: the answer arrives on the log, not on the screen.
-void VGuiDrawStats( const char *why )
-{
-	Msg( "vgui: draw stats (%s): %d painted frame(s), %d filled rect(s), %d textured rect(s), %d text call(s) in %d char(s), %d font bind(s)\n",
-		 why, s_nVGuiPaints, s_nVGuiFilledRects, s_nVGuiTexturedRects,
-		 s_nVGuiTextCalls, s_nVGuiChars, s_nVGuiFontBinds );
-
-	if ( s_nVGuiPaints == 0 )
-	{
-		Msg( "vgui:   vgui has never painted a frame: the menu is not being drawn to the screen at all, "
-			 "and no font, colour or material can fix that\n" );
-		return;
-	}
-
-	if ( s_nVGuiChars == 0 )
-	{
-		Msg( "vgui:   frames paint but no text reaches the surface: every label is being skipped before it is drawn\n" );
-		return;
-	}
-
-	for ( int i = 0; i < 3; ++i )
-	{
-		if ( !s_szDrawnText[i][0] )
-			break;
-		Msg( "vgui:   drawn text #%d in '%s': \"%s\"\n", i + 1, s_szDrawnFont[i], s_szDrawnText[i] );
-	}
-	if ( s_nDrawnSamples > 3 )
-		Msg( "vgui:   (%d text sample(s) recorded in total)\n", s_nDrawnSamples );
-}
-
 static bool g_bSpewFocus = false;
 
 class CVguiMatInfoVar : public IVguiMatInfoVar
@@ -225,73 +138,6 @@ private:
 vgui::IInputInternal		*g_pIInput;
 static bool					g_bInDrawing;
 static CFontTextureCache	g_FontTextureCache;
-
-//-----------------------------------------------------------------------------
-// The automatic audit.
-//
-// The tap-driven report above only runs if a finger finds the screen. This one
-// runs by itself, once, two hundred painted frames in, and answers the questions
-// that separate "vgui never drew" from "vgui drew into a broken pipeline":
-//
-//   viewport      - a 0x0 viewport collapses the ortho matrix, so every quad
-//                   lands outside the screen while panels still take taps
-//   white material- VGUI_White is an UnlitGeneric built at runtime; if it came
-//                   back as the error material, every filled rect is drawn with
-//                   a shader that may output nothing at all
-//   mesh          - InternalSetMaterial stores what GetDynamicMesh returned; a
-//                   null mesh makes every DrawQuad a silent no-op
-//   counters      - attempts vs survivors, and text dropped for want of a font
-//
-// Nothing here is Android-specific: the same line printed on a desktop build is
-// equally true, which is the point. -clear_probe in engine/view.cpp answers the
-// remaining question (does any frame reach the screen at all).
-//-----------------------------------------------------------------------------
-void CMatSystemSurface::DrawAuditOnce( void )
-{
-	if ( s_bVGuiAudited || s_nVGuiPaints < 200 )
-		return;
-	s_bVGuiAudited = true;
-
-	int x = 0, y = 0, w = 0, h = 0;
-	{
-		CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-		pRenderContext->GetViewport( x, y, w, h );
-	}
-
-	IMaterial *pWhite = m_pWhite;
-	Msg( "vgui: audit after %d frame(s): viewport %d,%d %dx%d, surface %dx%d, alpha x%.2f\n",
-		 s_nVGuiPaints, x, y, w, h, m_pSurfaceExtents[2], m_pSurfaceExtents[3], m_flAlphaMultiplier );
-	Msg( "vgui:   white material %s shader '%s' error=%s, mesh=%s, in-drawing=%s\n",
-		 pWhite ? pWhite->GetName() : "(none)",
-		 pWhite ? pWhite->GetShaderName() : "(none)",
-		 ( !pWhite || pWhite->IsErrorMaterial() ) ? "YES" : "no",
-		 m_pMesh ? "yes" : "NO",
-		 g_bInDrawing ? "yes" : "no" );
-	Msg( "vgui:   %d fill attempts / %d emitted, %d textured, %d text call(s) in %d char(s), "
-		 "%d font bind(s), %d text call(s) dropped (no font)\n",
-		 s_nVGuiFillAttempts, s_nVGuiFilledRects, s_nVGuiTexturedRects,
-		 s_nVGuiTextCalls, s_nVGuiChars, s_nVGuiFontBinds, s_nVGuiTextNoFont );
-
-	// One line that names the stage, so the log does not need interpreting.
-	if ( w <= 0 || h <= 0 )
-		Msg( "vgui:   -> the viewport is empty; vgui is drawing into a 0-sized screen\n" );
-	else if ( !pWhite || pWhite->IsErrorMaterial() )
-		Msg( "vgui:   -> VGUI_White is the error material; every filled rect is drawn "
-			 "through the fallback shader\n" );
-	else if ( !m_pMesh )
-		Msg( "vgui:   -> no dynamic mesh; every DrawQuad is being dropped silently\n" );
-	else if ( s_nVGuiFillAttempts == 0 && s_nVGuiTextCalls == 0 )
-		Msg( "vgui:   -> panels are not asking the surface to draw anything at all\n" );
-	else if ( s_nVGuiFillAttempts > 0 && s_nVGuiFilledRects == 0 )
-		Msg( "vgui:   -> every filled rect is fully transparent; the alpha multiplier is "
-			 "%.2f\n", m_flAlphaMultiplier );
-	else if ( s_nVGuiTextCalls == 0 && s_nVGuiTextNoFont > 0 )
-		Msg( "vgui:   -> text is being dropped because no font is bound\n" );
-	else
-		Msg( "vgui:   -> vgui is emitting geometry and text; if the screen is still blank, "
-			 "the pipeline below vgui is what fails (see -clear_probe)\n" );
-}
-
 
 //-----------------------------------------------------------------------------
 // Singleton instance
@@ -1337,14 +1183,9 @@ void CMatSystemSurface::DrawFilledRect( int x0, int y0, int x1, int y1 )
 
 	Assert( g_bInDrawing );
 
-	// Counted before the alpha test, so "nothing was asked for" and "everything
-	// was transparent" stop looking the same in the audit.
-	++s_nVGuiFillAttempts;
-
 	// Don't even bother drawing fully transparent junk
 	if( m_DrawColor[3]!=0 )
 	{
-		++s_nVGuiFilledRects;
 		vgui::Vertex_t rect[2];
 		vgui::Vertex_t clippedRect[2];
 		InitVertex( rect[0], x0, y0, 0, 0 );
@@ -1775,8 +1616,6 @@ void CMatSystemSurface::DrawTexturedRect( int x0, int y0, int x1, int y1 )
 	if( m_DrawColor[3] == 0 )
 		return;
 
-	++s_nVGuiTexturedRects;
-
 	float s0, t0, s1, t1;
 	TextureDictionary()->GetTextureTexCoords( m_iBoundTexture, s0, t0, s1, t1 );
 
@@ -1806,8 +1645,6 @@ void CMatSystemSurface::DrawTexturedSubRect( int x0, int y0, int x1, int y1, flo
 	// Don't even bother drawing fully transparent junk
 	if( m_DrawColor[3] == 0 )
 		return;
-
-	++s_nVGuiTexturedRects;
 
 	float s0, t0, s1, t1;
 	TextureDictionary()->GetTextureTexCoords( m_iBoundTexture, s0, t0, s1, t1 );
@@ -2101,94 +1938,20 @@ static void RemoveSpaces( CUtlString &str )
 	*dst = 0;
 }
 
-// Read a font straight off the host filesystem.
-//
-// The font fallback on Android is not game content: fontconfig answers with an
-// absolute path like /data/user/0/com.valvesoftware.source/files/dejavusans.ttf,
-// which the engine's filesystem will not open - it resolves paths through its
-// search paths, and an absolute host path is outside all of them. The log then says
-// "Found font: ..." immediately followed by "Failed to load custom font file",
-// a hundred times, and every label in the UI draws with no font at all.
-static bool ReadFontFileDirect( const char *pchPath, CUtlBuffer &buf )
-{
-	FILE *fp = fopen( pchPath, "rb" );
-	if ( !fp )
-	{
-		// Say why, not just that: a read that fails here is a permission or a stale
-		// path, and the difference has never been visible from the log.
-		Msg( "Could not open font file '%s': errno %d (%s)\n",
-			 pchPath, errno, strerror( errno ) );
-		return false;
-	}
-
-	fseek( fp, 0, SEEK_END );
-	long len = ftell( fp );
-	fseek( fp, 0, SEEK_SET );
-	if ( len <= 0 )
-	{
-		fclose( fp );
-		return false;
-	}
-
-	char *pData = (char *)malloc( len );
-	if ( !pData )
-	{
-		fclose( fp );
-		return false;
-	}
-
-	const size_t read = fread( pData, 1, len, fp );
-	fclose( fp );
-
-	bool ok = ( (long)read == len );
-	if ( ok )
-	{
-		buf.SetBufferType( false, true );		// binary, growable
-		buf.Put( pData, len );
-		ok = ( buf.TellPut() == len );
-	}
-
-	free( pData );
-	return ok;
-}
-
-
 void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, const char *fontFileName )
 {
 	size = 0;
 
 	if( fontFileName )
 	{
-		// A .vfont is Valve's own bitmap-font container, not a TrueType face, so FreeType
-		// answers FT_Err_Unknown_File_Format (2) for it. L4D1's scheme lists four of them
-		// under CustomFontFiles and the log reads "ERROR 2: UNABLE TO LOAD FONT FILE",
-		// which looks fatal and is not: no scheme font asks for a bitmap glyph set (the
-		// only one that does, GameUIButtons, is [$X360] only). Say what it is instead.
-		if ( const char *pExt = V_GetFileExtension( fontFileName ) )
-		{
-			if ( !Q_stricmp( pExt, "vfont" ) )
-			{
-				Msg( "vgui: '%s' is a legacy bitmap font, not a TrueType face; skipping\n", fontFileName );
-				return NULL;
-			}
-		}
-
 		// If we were given a fontFileName, then load that bugger and shove it in the cache.
 
 		// Just load the font data, decrypt in memory and register for this process
 		CUtlBuffer buf;
 		if ( !g_pFullFileSystem->ReadFile( fontFileName, NULL, buf ) )
 		{
-			// Not content, or outside the search paths: try the host filesystem
-			// before giving up on it.
-			if ( !ReadFontFileDirect( fontFileName, buf ) )
-			{
-				Msg( "Failed to load custom font file '%s'\n", fontFileName );
-				return NULL;
-			}
-
-			Msg( "Loaded host font file '%s' (%d bytes, outside the search paths)\n",
-				 fontFileName, buf.TellPut() );
+			Msg( "Failed to load custom font file '%s'\n", fontFileName );
+			return NULL;
 		}
 
 		FT_Face face;
@@ -2380,7 +2143,6 @@ void CMatSystemSurface::DrawSetTextFont(HFont font)
 {
 	Assert( g_bInDrawing );
 
-	++s_nVGuiFontBinds;
 	m_hCurrentFont = font;
 }
 
@@ -2634,16 +2396,7 @@ void CMatSystemSurface::DrawPrintText(const wchar_t *text, int iTextLen, FontDra
 		return;
 
 	if (!m_hCurrentFont)
-	{
-		++s_nVGuiTextNoFont;
 		return;
-	}
-
-	// Counted before the glyph loop: the question this answers is whether labels
-	// reach the surface, not how many of their glyphs survive it.
-	++s_nVGuiTextCalls;
-	s_nVGuiChars += iTextLen;
-	RecordDrawnText( text, iTextLen, m_hCurrentFont );
 
 	int x = m_pDrawTextPos[0] + m_nTranslateX;
 	int y = m_pDrawTextPos[1] + m_nTranslateY;
@@ -3439,9 +3192,7 @@ void CMatSystemSurface::PaintTraverseEx(VPANEL panel, bool paintPopups /*= false
 	{
 		// only set the 2d ortho mode once
 		bTopLevelDraw = true;
-		++s_nVGuiPaints;
 		StartDrawing();
-		DrawAuditOnce();
 
 		// clear z + stencil buffer
 		// NOTE: Stencil is used to get 3D painting in vgui panels working correctly 

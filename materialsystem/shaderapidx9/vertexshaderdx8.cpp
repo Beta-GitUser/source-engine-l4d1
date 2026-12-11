@@ -497,20 +497,6 @@ inline int FindShaderStaticCombo( uint32 nStaticComboID, const ShaderHeader_t& h
 	return BinarySearchCombos( nStaticComboID, header.m_nNumStaticCombos, pRecords );
 }
 
-// Combo fallback (see the "Couldn't load combo" site below). Off only when the
-// user asks for the strict behaviour with -strict_shader_combos.
-//
-// Read lazily, not in a static initialiser: CommandLine() is not ready when
-// namespace-scope constructors run in this engine.
-static bool ShaderComboFallbackEnabled()
-{
-	static int s_nEnabled = -1;
-	if ( s_nEnabled < 0 )
-		s_nEnabled = CommandLine()->FindParm( "-strict_shader_combos" ) ? 0 : 1;
-	return s_nEnabled != 0;
-}
-static bool s_bShaderComboFallbackReported;
-
 // cache redundant i/o fetched components of the vcs files
 struct ShaderFileCache_t
 {
@@ -2682,54 +2668,7 @@ bool CShaderManager::LoadAndCreateShaders( ShaderLookup_t &lookup, bool bVertexS
 	}
 	else
 	{
-		const uint32 nRequestedID = lookup.m_nStaticIndex / pFileCache->m_Header.m_nDynamicCombos;
-		int nStaticComboIdx = pFileCache->FindCombo( nRequestedID );
-
-		// A .vcs carries the static combos that were compiled into it, keyed by an
-		// id derived from the shader's combo definitions. Those definitions differ
-		// between stdshader generations, so a shader set from another game branch
-		// - L4D1's 2008 files are the case here - genuinely does not contain the id
-		// this build asks for, and *every* combo of that shader fails the same way.
-		// The old behaviour then marked the shader SHADER_FAILED_LOAD and drew
-		// nothing at all, with one warning per combo as the only evidence.
-		//
-		// Falling back to the nearest id the file does contain binds a variant with
-		// the wrong static flags: visible, often wrong-looking, and debuggable. That
-		// beats an empty screen while the shader content is sorted out.
-		// -strict_shader_combos restores the old behaviour for A/B runs.
-		if ( nStaticComboIdx == -1 && ShaderComboFallbackEnabled() && pFileCache->m_StaticComboRecords.Count() > 1 )
-		{
-			int nBest = -1;
-			for ( int i = 0; i < pFileCache->m_StaticComboRecords.Count(); ++i )
-			{
-				if ( pFileCache->m_StaticComboRecords[i].m_nStaticComboID <= nRequestedID )
-					nBest = i;
-				else
-					break;
-			}
-			if ( nBest < 0 )
-				nBest = 0;
-
-			// The read below uses [ nStaticComboIdx + 1 ] as the end of the range.
-			if ( nBest >= pFileCache->m_StaticComboRecords.Count() - 1 )
-				nBest = pFileCache->m_StaticComboRecords.Count() - 2;
-
-			if ( nBest >= 0 )
-			{
-				nStaticComboIdx = nBest;
-				if ( !s_bShaderComboFallbackReported )
-				{
-					s_bShaderComboFallbackReported = true;
-					Msg( "shader: combo fallback is on. The mounted .vcs files do not contain the static "
-						 "combos this build asks for (first: '%s' wanted %u, using %u). Shaders will draw "
-						 "with a neighbouring variant, which may look wrong. -strict_shader_combos disables "
-						 "this.\n",
-						 m_ShaderSymbolTable.String( pFileCache->m_Filename ), nRequestedID,
-						 pFileCache->m_StaticComboRecords[nBest].m_nStaticComboID );
-				}
-			}
-		}
-
+		int nStaticComboIdx = pFileCache->FindCombo( lookup.m_nStaticIndex / pFileCache->m_Header.m_nDynamicCombos );
 		if ( nStaticComboIdx == -1 )
 		{
 			g_pFullFileSystem->Close( hFile );

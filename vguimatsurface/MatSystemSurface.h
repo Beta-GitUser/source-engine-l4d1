@@ -361,10 +361,6 @@ private:
 	//void DrawRenderCharInternal( const FontCharRenderInfo& info );
 	void DrawRenderCharInternal( const CharRenderInfo& info );
 
-	// One-shot report of what the surface was asked to draw and what it has to
-	// draw with; see the comment at its definition. Runs without a tap.
-	void DrawAuditOnce( void );
-
 private:
 	enum { BASE_HEIGHT = 480, BASE_WIDTH = 640 };
 

@@ -11,10 +11,6 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#ifdef ANDROID
-#include <dirent.h>	// opendir( "/system/fonts" )
-#include <unistd.h>	// access( R_OK )
-#endif
 #include <math.h>
 #ifdef OSX
 #include <malloc/malloc.h>
@@ -415,96 +411,6 @@ bool CLinuxFont::CreateFromMemory(const char *windowsFontName, void *data, int d
 ConVar cl_language( "cl_language", "english", FCVAR_USERINFO, "Language (from HKCU\\Software\\Valve\\Steam\\Language)" );
 
 #if !HAVE_FC
-
-#ifdef ANDROID
-// This port never had fontconfig wired up (HAVE_FC is 0 everywhere), so every UI
-// font resolves to a path it builds from an environment variable:
-//   $APP_DATA_PATH/files/dejavusans.ttf
-// and nothing ever checks that the file is there. On an install whose app package
-// does not deposit those TTFs, the answer is a phantom: the log says "Found font:"
-// and the very next line says the file could not be read, 1190 times, and the whole
-// UI draws without glyphs. /system/fonts, on the other hand, is on every Android.
-static bool FontFileReadable( const char *path )
-{
-	return path && path[ 0 ] && access( path, R_OK ) == 0;
-}
-
-// What /system/fonts actually holds varies per device: this one has Roboto-Regular
-// and DroidSansMono but no Roboto-Bold, which is why a fixed list of bold fallbacks
-// left every bold font unreadable and the whole menu wordless. Ask the directory.
-#define ANDROID_FONT_DIR "/system/fonts"
-
-static bool FontNameHas( const char *name, const char *needle )
-{
-	return Q_stristr( name, needle ) != NULL;
-}
-
-static int ScoreSystemFont( const char *name, bool bBold, bool bItalic, bool bMono )
-{
-	if ( !FontNameHas( name, ".ttf" ) && !FontNameHas( name, ".otf" ) && !FontNameHas( name, ".ttc" ) )
-		return -1;
-	if ( FontNameHas( name, "emoji" ) || FontNameHas( name, "color" ) )
-		return -1;	// no text glyphs
-	if ( bMono && !FontNameHas( name, "mono" ) && !FontNameHas( name, "courier" ) )
-		return -1;	// a proportional italic is not a substitute for a fixed-width face
-
-	int score = 1;
-	if ( bBold == FontNameHas( name, "bold" ) )
-		score += 4;
-	if ( bItalic && ( FontNameHas( name, "italic" ) || FontNameHas( name, "oblique" ) ) )
-		score += 4;
-	if ( !bItalic && ( FontNameHas( name, "italic" ) || FontNameHas( name, "oblique" ) ) )
-		score -= 2;
-	if ( bMono == FontNameHas( name, "mono" ) )
-		score += 2;
-	if ( FontNameHas( name, "roboto" ) || FontNameHas( name, "notosans" ) || FontNameHas( name, "droidsans" ) )
-		score += 1;
-	return score;
-}
-
-// Cached per (bold, italic, mono); the answer cannot change during a run.
-static const char *ScanSystemFontDir( bool bBold, bool bItalic, bool bMono )
-{
-	static char s_Best[ 8 ][ MAX_PATH ];
-	static bool s_bDone[ 8 ] = { false };
-	const int slot = ( bBold ? 4 : 0 ) | ( bItalic ? 2 : 0 ) | ( bMono ? 1 : 0 );
-	if ( s_bDone[ slot ] )
-		return s_Best[ slot ][ 0 ] ? s_Best[ slot ] : NULL;
-	s_bDone[ slot ] = true;
-
-	DIR *pDir = opendir( ANDROID_FONT_DIR );
-	if ( !pDir )
-		return NULL;
-
-	int bestScore = -1;
-	struct dirent *pEntry = NULL;
-	while ( ( pEntry = readdir( pDir ) ) != NULL )
-	{
-		const int score = ScoreSystemFont( pEntry->d_name, bBold, bItalic, bMono );
-		if ( score < 0 || score <= bestScore )
-			continue;
-
-		char candidate[ MAX_PATH ];
-		snprintf( candidate, sizeof( candidate ), ANDROID_FONT_DIR "/%s", pEntry->d_name );
-		if ( !FontFileReadable( candidate ) )
-			continue;
-
-		bestScore = score;
-		Q_strncpy( s_Best[ slot ], candidate, sizeof( s_Best[ slot ] ) );
-	}
-	closedir( pDir );
-
-	return s_Best[ slot ][ 0 ] ? s_Best[ slot ] : NULL;
-}
-
-static const char *AndroidAppDataPath()
-{
-	const char *appData = getenv( "APP_DATA_PATH" );
-	return appData ? appData : "/data/data/com.valvesoftware.source";
-}
-
-#endif
-
 char *TryFindFont(const char *winFontName, bool bBold, int italic)
 {
 	static char fontFile[MAX_PATH];
@@ -513,62 +419,49 @@ char *TryFindFont(const char *winFontName, bool bBold, int italic)
 
 #ifdef ANDROID
 	const char *lang = cl_language.GetString();
-	const bool bMono = ( strcmp( winFontName, "Courier New" ) == 0 );
 
-	if ( bMono )
+	if( strcmp( winFontName, "Courier New") == 0 )
 	{
-		snprintf( fontFile, sizeof fontFile, "%s/files/LiberationMono-Regular.ttf", AndroidAppDataPath() );
+		fontName = "LiberationMono-Regular.ttf";
+		snprintf( fontFile, sizeof fontFile, "%s/files/%s", getenv("APP_DATA_PATH"), fontName);
+		return fontFile;
 	}
-	else if ( strcmp(lang, "japanese") == 0 ||
-			  strcmp(lang, "koreana") == 0 ||
-			  strcmp(lang, "korean") == 0 ||
-			  strcmp(lang, "tchinese") == 0 ||
-			  strcmp(lang, "schinese") == 0 )
-	{
-		// for chinese/japanese/korean
-		snprintf( fontFile, sizeof fontFile, "%s/files/DroidSansFallback.ttf", AndroidAppDataPath() );
-	}
-	else if ( strcmp(lang, "thai") == 0 )
-	{
-		snprintf( fontFile, sizeof fontFile, "%s/files/Itim-Regular.otf", AndroidAppDataPath() );
-	}
-	else
-	{
-		fontName = "dejavusans";
 
-		if ( bBold )
-			fontNamePost = italic ? "boldoblique" : "bold";
-		else if ( italic )
-			fontNamePost = "oblique";
+	if( strcmp(lang, "japanese") == 0 ||
+		strcmp(lang, "koreana") == 0 ||
+		strcmp(lang, "korean") == 0 ||
+		strcmp(lang, "tchinese") == 0 ||
+		strcmp(lang, "schinese") == 0 )
+	{
+		fontName = "DroidSansFallback.ttf"; // for chinese/japanese/korean
+		snprintf( fontFile, sizeof fontFile, "%s/files/%s", getenv("APP_DATA_PATH"), fontName);
+		return fontFile;
+	}
+	else if( strcmp(lang, "thai") == 0 )
+	{
+		fontName = "Itim-Regular.otf";
+		snprintf( fontFile, sizeof fontFile, "%s/files/%s", getenv("APP_DATA_PATH"), fontName);
+		return fontFile;
+	}
 
-		if ( fontNamePost )
-			snprintf( fontFile, sizeof fontFile, "%s/files/%s-%s.ttf",
-					  AndroidAppDataPath(), fontName, fontNamePost );
+	fontName = "dejavusans";
+
+	if( bBold )
+	{
+		if( italic )
+			fontNamePost = "boldoblique";
 		else
-			snprintf( fontFile, sizeof fontFile, "%s/files/%s.ttf",
-					  AndroidAppDataPath(), fontName );
+			fontNamePost = "bold";
 	}
+	else if( italic )
+		fontNamePost = "oblique";
 
-	if ( FontFileReadable( fontFile ) )
-		return fontFile;
+	if( fontNamePost )
+		snprintf(fontFile, sizeof fontFile, "%s/files/%s-%s.ttf", getenv("APP_DATA_PATH"), fontName, fontNamePost);
+	else
+		snprintf(fontFile, sizeof fontFile, "%s/files/%s.ttf", getenv("APP_DATA_PATH"), fontName);
 
-	const char *pSystemFont = ScanSystemFontDir( bBold, italic != 0, bMono );
-	if ( pSystemFont )
-	{
-		static bool s_bLoggedVariants[ 8 ] = { false };
-		const int slot = ( bBold ? 4 : 0 ) | ( italic ? 2 : 0 ) | ( bMono ? 1 : 0 );
-		if ( !s_bLoggedVariants[ slot ] )
-		{
-			s_bLoggedVariants[ slot ] = true;
-			Msg( "vgui: '%s' is not on this device; using the system font %s\n",
-				 fontFile, pSystemFont );
-		}
-		snprintf( fontFile, sizeof fontFile, "%s", pSystemFont );
-		return fontFile;
-	}
 
-	Msg( "vgui: no readable font for '%s' (tried %s and %s)\n",
-		 winFontName, fontFile, ANDROID_FONT_DIR );
 	return fontFile;
 #else
 	bool bRegularPostfix = false;

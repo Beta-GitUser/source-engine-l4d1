@@ -142,3 +142,23 @@ That is a diagnostic wedge, not a fix: a neighbouring variant means the wrong
 present) UI. `-strict_shader_combos` restores the old behaviour for A/B runs.
 The actual fix is to mount a `shaders/` set produced by this engine's own
 `stdshader_dx9`, which is a content problem — see [CONTENT.md](CONTENT.md).
+
+## Status: reverted (2026-11-10)
+
+The probes described above are **not in the tree right now**. All six render-path
+files were put back to the fork base (`engine/view.cpp`,
+`materialsystem/shaderapidx9/vertexshaderdx8.cpp`, `vguimatsurface/*`,
+`vgui2/vgui_surfacelib/linuxfont.cpp`) so that a build can be compared against a
+known-clean draw path. Everything else - asset mounting, the launcher config,
+this documentation - is untouched, because without it the game does not boot far
+enough to have a menu to draw.
+
+`git revert <the revert commit>` brings the probes and the font-loader fix back
+in one step; the two test files (`test_draw_probe.py`,
+`test_shader_combo_fallback.py`) came out with them and return with it.
+
+What that comparison has to settle: if the menu draws on this build, one of those
+six files was the problem and the diff is small enough to bisect by hand. If it
+does not, then the renderer was never what we touched - the draw path's code is
+identical to the fork's - and the remaining difference is L4D1's 2008 `resource/`
+being driven by this tree's 2018 GameUI.
