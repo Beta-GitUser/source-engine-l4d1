@@ -30,6 +30,48 @@ toolchain has always worked (SourceMod's gamedata files are exactly this idea).
 Reconstructing Valve's code from a decompiler is the excluded use — and, for the
 reasons in the next section, also the slower way to get a working port.
 
+## Is *reading* a decompiler legal? (the honest version)
+
+This comes up every time someone asks why the port is not finished. The rule that
+matters is not "may a decompiler be run" — it is **what leaves the decompiler**.
+
+| You do this | Status |
+| --- | --- |
+| Read a decompiled function to learn what a behaviour *is* (incap rules, Director pacing, when the tank spawns), write your own implementation, keep notes | Interoperability information. This is what Directive 2009/24/EC art. 6 is for, and what every emulator, Xash3D, re3 and OpenMW-class project does |
+| Extract facts that are declarations rather than expression: interface strings, class names, datatable fields, convar defaults, message opcodes | Same, and it is exactly what `mine` automates |
+| Paste decompiled pseudocode into this tree, or mechanically rename `param_1` into `pPlayer` and ship it | Expression, not information. Art. 6 excludes using the decompilation "to develop a program substantially similar in its expression", and this is what it excludes |
+
+Art. 8 of the same directive makes contract terms that contradict art. 6 void, so
+Steam's "no reverse engineering" clause does not override the interoperability right
+in the EU/Netherlands (Dutch implementation: Auteurswet art. 45m). It also does not
+give you a licence to reproduce the program.
+
+Practical consequences worth keeping in mind:
+
+* **Write down the question, not the answer's code.** "Does the tank spawn on a timer
+  or on distance?" → answer in one line of prose → implement. Keeping a short
+  provenance note per subsystem is cheap and is what makes the independent
+  implementation defensible.
+* **Prefer the declaration over the logic.** Half of what looks like logic in these
+  binaries is a table read: weapon damage, spawn intervals, network field order. When
+  a question can be answered by a table, `mine` answers it without a decompiler.
+* **The risk is distribution, not reading.** A personal port is not where the exposure
+  lies; a shipped binary full of Valve's expression is.
+
+### The nillerusr point, corrected
+
+"nillerusr's fork supports several games out of the box" is true, and it is not
+decompilation. The engine is *one* codebase (this tree), and the **game** code for the
+games it supports is in the same 2017 tree: `game/client/hl2`, `game/client/episodic`,
+`game/client/portal`, `game/client/cstrike`, `game/client/dod`, `game/server/...` —
+each game is a directory plus its own `Content/gameinfo.txt`. Nothing there was
+reconstructed from a binary; it was compiled from code that came with the leak.
+
+L4D1 has no such directory. That is the entire reason this port is hard: the engine is
+free, the content is his, and the game code is the one piece that has never existed
+publicly. `game/server/left4dead/l4d_server_seam.cpp` is 44 lines — that is not an L4D1
+server, it is the hole where one goes.
+
 ## Why not decompile the logic instead
 
 Because decompiled MSVC C++ is not source:
