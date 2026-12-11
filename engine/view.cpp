@@ -141,7 +141,7 @@ void V_Shutdown( void )
 // The grid also divides the screen into quarters, so a tap can be reported as
 // "third column, second row" instead of a guess.
 //-----------------------------------------------------------------------------
-static void DrawUIDebugOverlay( int nWidth, int nHeight )
+static void DrawUIDebugOverlay( IMatRenderContext *pRenderContext, int nWidth, int nHeight )
 {
 	if ( nWidth <= 0 || nHeight <= 0 )
 		return;
@@ -157,10 +157,10 @@ static void DrawUIDebugOverlay( int nWidth, int nHeight )
 	// buffer nobody ever swapped. A colour that changes is a frame that arrives.
 	const bool bPhase = ( ( nOverlayFrames / 30 ) & 1 ) != 0;
 	if ( bPhase )
-		materials->GetRenderContext()->ClearColor4ub( 24, 24, 96, 255 );		// dark blue
+		pRenderContext->ClearColor4ub( 24, 24, 96, 255 );		// dark blue
 	else
-		materials->GetRenderContext()->ClearColor4ub( 72, 24, 24, 255 );		// dark red
-	materials->GetRenderContext()->ClearBuffers( true, false, false );
+		pRenderContext->ClearColor4ub( 72, 24, 24, 255 );		// dark red
+	pRenderContext->ClearBuffers( true, false, false );
 
 	// 2. Lines through the same path the startup loading image uses: a known
 	//    material, drawn in screen space. This is the path that works at boot.
@@ -222,7 +222,7 @@ static void DrawUIDebugOverlay( int nWidth, int nHeight )
 
 	for ( int i = 0; i < (int)( sizeof( lines ) / sizeof( lines[0] ) ); ++i )
 	{
-		materials->DrawScreenSpaceRectangle( pMaterial,
+		pRenderContext->DrawScreenSpaceRectangle( pMaterial,
 			lines[i].x, lines[i].y, lines[i].w, lines[i].h,
 			0.0f, 0.0f, (float)nSrcX1, (float)nSrcY1,
 			nTexWidth, nTexHeight );
@@ -292,7 +292,7 @@ void V_RenderVGuiOnly_NoSwap()
 
 		EngineVGui()->Paint( (PaintMode_t)(PAINT_UIPANELS | PAINT_CURSOR ));
 
-		DrawUIDebugOverlay( nUseWidth, nUseHeight );
+		DrawUIDebugOverlay( pRenderContext, nUseWidth, nUseHeight );
 	}
 }
 
